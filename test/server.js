@@ -2,17 +2,20 @@
 
 const { Server } = require("../index.js");
 
-console.log("[SOCKET SERVER] starting");
-const socket = new Server();
-socket.start();
+process.once("disconnect", () => process.exit(1));
+const path = `net-ipc-test-${process.pid}`;
+const port = 20000 + 2 * (process.pid % 14000);
+const tlsPort = port + 1;
+const socket = new Server({ path });
+const tcp = new Server({ port });
+const tls = new Server({ port: tlsPort, tls: true, options: { pskCallback: () => Buffer.from("test"), ciphers: "PSK" } });
 
-console.log("[TCP SERVER] starting");
-const tcp = new Server({ port: 8333 });
-tcp.start();
-
-console.log("[TLS SERVER] starting");
-const tls = new Server({ port: 8334, tls: true, options: { pskCallback: () => Buffer.from("test"), ciphers: "PSK" } });
-tls.start();
+Promise.all([socket.start(), tcp.start(), tls.start()]).then(() => {
+	process.send({ path, port, tlsPort });
+}).catch(error => {
+	console.error(error);
+	process.exit(1);
+});
 
 socket.on("message", message1).on("request", request1);
 tcp.on("message", message2).on("request", request2);
@@ -24,28 +27,31 @@ socket.on("connect", (client, payload) => {
 	console.log(`\n[SOCKET SERVER] new connection received, assigned client id ${client.id} and payload ${payload}`);
 	const id = `socket${client.connection.msgpack ? " messagepack" : ""} ${client.connection.zlib ? " zlib" : ""}`;
 	if(!received[id]) { received[id] = 0; }
-	client.connection.on("data", d => { received[id] += d.toString().length; });
+	client.connection.on("data", d => { received[id] += d.length; });
 });
 tcp.on("connect", (client, payload) => {
 	console.log(`\n[TCP SERVER] new connection received, assigned client id ${client.id} and payload ${payload}`);
 	const id = `tcp${client.connection.msgpack ? " messagepack" : ""} ${client.connection.zlib ? " zlib" : ""}`;
 	if(!received[id]) { received[id] = 0; }
-	client.connection.on("data", d => { received[id] += d.toString().length; });
+	client.connection.on("data", d => { received[id] += d.length; });
 });
 tls.on("connect", (client, payload) => {
 	console.log(`\n[TCP SERVER] new connection received, assigned client id ${client.id} and payload ${payload}`);
 	const id = `tls${client.connection.msgpack ? " messagepack" : ""} ${client.connection.zlib ? " zlib" : ""}`;
 	if(!received[id]) { received[id] = 0; }
-	client.connection.on("data", d => { received[id] += d.toString().length; });
+	client.connection.on("data", d => { received[id] += d.length; });
 });
 
 socket.on("disconnect", c => console.log("disconnected", c.id));
 tcp.on("disconnect", c => console.log("disconnected", c.id));
 tls.on("disconnect", c => console.log("disconnected", c.id));
 
-socket.on("error", e => console.log("error", e.message));
-tcp.on("error", e => console.log("error", e.message));
-tls.on("error", e => console.log("error", e.message));
+for(const server of [socket, tcp, tls]) {
+	server.on("error", error => {
+		console.error(error);
+		process.exit(1);
+	});
+}
 
 let timer;
 let data = [];

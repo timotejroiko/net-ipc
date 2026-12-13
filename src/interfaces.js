@@ -182,6 +182,32 @@ module.exports = {
 		} while(currentBuffer = (currentBuffer.next || readable.buffer[++currentBufferIndex]));
 		return false;
 	},
+	_readHeaders(done) {
+		const socket = this.connection;
+		let tail = "";
+		let connection = false;
+		let upgrade = false;
+		const read = () => {
+			const chunk = socket.read();
+			if(!chunk) { return; }
+			const text = tail + chunk.toString("latin1");
+			const end = text.indexOf("\r\n\r\n");
+			const headers = end === -1 ? text : text.slice(0, end);
+			connection ||= headers.includes("Connection: Upgrade");
+			upgrade ||= headers.includes("Upgrade: net-ipc");
+			if(end === -1) {
+				// Only a split header token or terminator can span reads.
+				tail = text.slice(1 - "Connection: Upgrade".length);
+				return;
+			}
+			socket.removeListener(ConnectionEvents.DATA, read);
+			const consumed = end + 4 - tail.length;
+			if(consumed < chunk.length) { socket.unshift(chunk.subarray(consumed)); }
+			done(connection && upgrade);
+		};
+		socket.on(ConnectionEvents.DATA, read);
+		read();
+	},
 	_drain() {
 		for(const promise of this._drainQueue) {
 			promise.resolve();

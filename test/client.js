@@ -2,39 +2,45 @@
 
 const { Client } = require("../index.js");
 
-const c1 = new Client();
-const c2 = new Client({ compress: true });
-const c22 = new Client({ messagepack: true });
+process.once("disconnect", () => process.exit(1));
+const path = process.argv[2];
+const port = Number(process.argv[3]);
+const count = Number(process.env.NET_IPC_TEST_COUNT);
+const scaled = Number.isSafeInteger(count) && count > 0;
+const c1 = new Client({ path });
+const c2 = new Client({ path, compress: true });
+const c22 = new Client({ path, messagepack: true });
 const c222 = new Client({
+	path,
 	compress: true,
 	messagepack: true
 });
 
 const c3 = new Client({
 	host: "localhost",
-	port: 8333
+	port
 });
 const c4 = new Client({
 	host: "localhost",
-	port: 8333,
+	port,
 	compress: true
 });
 const c44 = new Client({
 	host: "localhost",
-	port: 8333,
+	port,
 	compress: false,
 	messagepack: true
 });
 const c444 = new Client({
 	host: "localhost",
-	port: 8333,
+	port,
 	compress: true,
 	messagepack: true
 });
 
 const c5 = new Client({
 	host: "localhost",
-	port: 8334,
+	port: Number(process.argv[4]),
 	tls: true,
 	options: { pskCallback: () => ({ psk: Buffer.from("test"), identity: "test" }), ciphers: "PSK", checkServerIdentity: () => void 0 }
 });
@@ -82,27 +88,23 @@ console.log("clients started");
 	await c01.send("finish");
 
 	process.exit();
-})().catch(console.log);
+})().catch(error => {
+	console.error(error);
+	process.exit(1);
+});
 
 async function messageTest(client, test) {
 	console.log(`[CLIENT] starting ${test} test`);
 	console.log("[CLIENT] generating random data");
-	const data = new Array(9999).fill().map(() => randomObject(10));
+	const data = new Array(scaled ? count : 9999).fill().map(() => randomObject(10));
 	console.log("[CLIENT] sending data");
-	client.send({ test: `${data.length} random objects` });
+	await client.send({ test: `${data.length} random objects` });
 	let timer = Date.now();
 	for(const d of data) {
-		/*
-		if(Math.random() < 0.00001) {
-			console.log("[TEST SIMULATED DISCONNECTION]");
-			client.connection.end();
-		}
-		*/
 		await client.send({ data: d });
 	}
 	console.log(`[CLIENT] sent ${data.length} messages in ${Date.now() - timer}ms`);
-	client.send({ done: true });
-	return new Promise((r, j) => {
+	const receivedAll = new Promise((r, j) => {
 		const received = [];
 		timer = Date.now();
 		client.on("message", m => {
@@ -118,12 +120,14 @@ async function messageTest(client, test) {
 			}
 		});
 	});
+	await client.send({ done: true });
+	return receivedAll;
 }
 
 async function requestTest(client, test) {
 	console.log(`[CLIENT] starting ${test} test`);
 	console.log("[CLIENT] generating random data");
-	const data = new Array(1000).fill().map(() => randomObject(10));
+	const data = new Array(scaled ? count : 1000).fill().map(() => randomObject(10));
 	console.log(`[CLIENT] sending ${data.length} requests`);
 	const times = [];
 	const total = Date.now();

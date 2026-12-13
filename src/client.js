@@ -127,37 +127,22 @@ class Client extends Emitter {
 			const socket = this.connection;
 			const host = this.options.host || "net-ipc";
 			const data = Buffer.from(`GET / HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: net-ipc\r\n\r\n`);
-			socket.on(ConnectionEvents.DATA, () => {
-				const test = socket.read(32);
-				if(!test) { return; }
-				if(test.toString() === "HTTP/1.1 101 Switching Protocols") {
-					const CRLF = Buffer.from("\r\n\r\n");
-					let buff = Buffer.allocUnsafe(0);
-
-					// Compatibility between node < 20.11 and node >= 20.11
-					const readable = socket._readableState
-					let currentBufferIndex = readable.bufferIndex
-					let currentBuffer = readable.buffer.head || readable.buffer[currentBufferIndex];
-
-					do {
-						const data = currentBuffer.data || currentBuffer
-
-						buff = Buffer.concat([buff, data]);
-						const index = buff.indexOf(CRLF);
-						if(index > -1) {
-							const headers = socket.read(index + 4);
-							if(!headers) { continue; }
-							this.connection.removeAllListeners(ConnectionEvents.DATA);
-							this._init();
-							return;
-						}
-					} while(currentBuffer = (currentBuffer.next || readable.buffer[++currentBufferIndex]));
-				} else {
-					const str = test.toString();
+			const onStatus = () => {
+				const status = socket.read(32);
+				if(!status) { return; }
+				socket.removeListener(ConnectionEvents.DATA, onStatus);
+				const str = status.toString();
+				if(str !== "HTTP/1.1 101 Switching Protocols") {
 					this._error = str.slice(0, str.indexOf("\r\n"));
-					this.connection.destroy();
+					socket.destroy();
+					return;
 				}
-			});
+				this._readHeaders(() => {
+					this._init();
+					this._read();
+				});
+			};
+			socket.on(ConnectionEvents.DATA, onStatus);
 			socket.write(data);
 		} else {
 			this.connection.write(Buffer.from("IPC"));

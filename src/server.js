@@ -60,11 +60,9 @@ module.exports = class Server extends Emitter {
 					nope(new Error(`${ErrorMessages.EADDRINUSE} - ${this.options.path}`));
 					return;
 				} catch(e) { /* no-op */ }
-				delete this.options.listener.port;
-				this.server.listen({
-					...this.options.listener,
-					path: this.options.path
-				});
+				const listener = { ...this.options.listener, path: this.options.path };
+				delete listener.port;
+				this.server.listen(listener);
 			} else if(this.options.port) {
 				this.server.listen({
 					...this.options.listener,

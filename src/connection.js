@@ -10,7 +10,8 @@ class Connection {
 		this._drainQueue = [];
 		this.connection.on(ConnectionEvents.ERROR, this._onerror.bind(this));
 		this.connection.on(ConnectionEvents.CLOSE, this._onclose.bind(this));
-		this.connection.on(ConnectionEvents.DATA, this._init.bind(this));
+		this._startListener = this._init.bind(this);
+		this.connection.on(ConnectionEvents.DATA, this._startListener);
 		this.connection.on(ConnectionEvents.DRAIN, this._drain.bind(this));
 		this._error = null;
 		this._end = null;
@@ -27,42 +28,26 @@ class Connection {
 		const socket = this.connection;
 		const test = socket.read(3);
 		if(!test) { return; }
-		const string = test.toString();
-		if(string === "GET") {
-			const CRLF = Buffer.from("\r\n\r\n");
-			let buff = Buffer.allocUnsafe(0);
-
-			// Compatibility between node < 20.11 and node >= 20.11
-			const readable = socket._readableState
-			let currentBufferIndex = readable.bufferIndex
-			let currentBuffer = readable.buffer.head || readable.buffer[currentBufferIndex];
-
-			do {
-				const data = currentBuffer.data || currentBuffer
-
-				buff = Buffer.concat([buff, data]);
-				const index = buff.indexOf(CRLF);
-				if(index > -1) {
-					const headers = socket.read(index + 4);
-					if(!headers) { continue; }
-					const str = headers.toString();
-					if(str.includes("Connection: Upgrade") && str.includes("Upgrade: net-ipc")) {
-						socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: net-ipc\r\n\r\n");
-						socket._events[ConnectionEvents.DATA] = this._read.bind(this);
-						this._read();
-						return;
-					} else {
-						socket.end("HTTP/1.1 418 I'm a Teapot");
-					}
+		socket.removeListener(ConnectionEvents.DATA, this._startListener);
+		const protocol = test.toString();
+		if(protocol === "IPC") {
+			this._start();
+		} else if(protocol === "GET") {
+			this._readHeaders(accepted => {
+				if(!accepted) {
+					socket.end("HTTP/1.1 418 I'm a Teapot");
+					return;
 				}
-			} while(currentBuffer = (currentBuffer.next || readable.buffer[++currentBufferIndex]));
-		} else if(string === "IPC") {
-			this.connection.removeAllListeners(ConnectionEvents.DATA);
-			this.connection.on(ConnectionEvents.DATA, this._read.bind(this));
-			this._read();
+				socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: net-ipc\r\n\r\n");
+				this._start();
+			});
 		} else {
 			socket.end("HTTP/1.1 418 I'm a Teapot");
 		}
+	}
+	_start() {
+		this.connection.on(ConnectionEvents.DATA, this._read.bind(this));
+		this._read();
 	}
 	_onerror(e) {
 		this._error = e;

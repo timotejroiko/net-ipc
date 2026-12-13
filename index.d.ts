@@ -41,6 +41,7 @@ declare module "net-ipc" {
 		listenOptions?: Omit<ListenOptions, "port" | "path">;
 		max?: number;
 		retries?: number;
+		generateID?: () => string;
 	}
 	export class Client extends EventEmitter {
 		constructor(options?: ClientOptions);
