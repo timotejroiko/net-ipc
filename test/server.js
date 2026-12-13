@@ -4,14 +4,14 @@ const { Server } = require("../index.js");
 
 process.once("disconnect", () => process.exit(1));
 const path = `net-ipc-test-${process.pid}`;
-const port = 20000 + 2 * (process.pid % 14000);
-const tlsPort = port + 1;
 const socket = new Server({ path });
-const tcp = new Server({ port });
-const tls = new Server({ port: tlsPort, tls: true, options: { pskCallback: () => Buffer.from("test"), ciphers: "PSK" } });
+const tcp = new Server({ port: 0 });
+const tls = new Server({ port: 0, tls: true, options: { pskCallback: () => Buffer.from("test"), ciphers: "PSK" } });
+// 2.x selects the default pipe for port zero. Let Node assign both TCP ports.
+tcp.options.path = tls.options.path = undefined;
 
 Promise.all([socket.start(), tcp.start(), tls.start()]).then(() => {
-	process.send({ path, port, tlsPort });
+	process.send({ path, port: tcp.server.address().port, tlsPort: tls.server.address().port });
 }).catch(error => {
 	console.error(error);
 	process.exit(1);

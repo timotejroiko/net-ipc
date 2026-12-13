@@ -37,6 +37,6 @@
 	},
 	"optionalDependencies": {
 		"fast-zlib": "2.0.1",
-		"msgpackr": "1.11.5"
+		"msgpackr": "2.1.4"
 	}
 }
