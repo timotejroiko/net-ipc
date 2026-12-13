@@ -67,7 +67,9 @@ module.exports = {
 	async close(data, allowReconnect = false) {
 		if(this._closed || !this.connection) { return false; }
 		this._closed = true;
+		const socket = this.connection;
 		await Promise.allSettled(this._drainQueue);
+		if(this.connection !== socket || socket.destroyed) { throw new Error(ErrorMessages.CONNECTION_CLOSED); }
 		const packet = this._pack({
 			t: MessageTypes.END,
 			d: {
@@ -207,6 +209,16 @@ module.exports = {
 		};
 		socket.on(ConnectionEvents.DATA, read);
 		read();
+	},
+	_rejectDrain() {
+		if(!this._drainQueue.length) { return; }
+		// These writes already reached socket.write(); replay could duplicate them.
+		const error = new Error(ErrorMessages.CONNECTION_CLOSED);
+		error.code = "ERR_IPC_DRAIN_CLOSED";
+		for(const promise of this._drainQueue) {
+			promise.reject(error);
+		}
+		this._drainQueue.length = 0;
 	},
 	_drain() {
 		for(const promise of this._drainQueue) {

@@ -5,6 +5,7 @@ const tls = require("tls");
 const Emitter = require("events");
 const interfaces = require("./interfaces.js");
 const {
+	normalizePath,
 	Options,
 	Events,
 	ConnectionEvents,
@@ -43,7 +44,7 @@ class Client extends Emitter {
 		if(this.options.host && !this.options.port) { this.options.port = Options.DEFAULT_PORT; }
 		if(this.options.host && typeof this.options.host !== "string") { throw new Error(ErrorMessages.BAD_URL); }
 		if(this.options.path && typeof this.options.path !== "string") { throw new Error(ErrorMessages.BAD_PATH); }
-		if(this.options.path && process.platform === "win32") { this.options.path = `\\\\.\\pipe\\${this.options.path.replace(/^\//, "").replace(/\//g, "-")}`; }
+		if(this.options.path) { this.options.path = normalizePath(this.options.path); }
 	}
 	connect(data) {
 		return new Promise((ok, nope) => {
@@ -67,10 +68,14 @@ class Client extends Emitter {
 			} else {
 				options.path = this.options.path;
 			}
-			if(this.options.tls) {
-				this.connection = tls.connect(options);
-			} else {
-				this.connection = net.connect(options);
+			try {
+				this.connection = this.options.tls ? tls.connect(options) : net.connect(options);
+			} catch(error) {
+				this._promise = null;
+				this._retries = 0;
+				this._setStatus(ClientStatus.IDLE);
+				nope(error);
+				return;
 			}
 			this.connection.setKeepAlive(true);
 			this.connection.on(ConnectionEvents.ERROR, this._onerror.bind(this));
@@ -89,6 +94,7 @@ class Client extends Emitter {
 		this.connection.removeAllListeners();
 		this.connection.destroy();
 		this.connection = null;
+		this._rejectDrain();
 		const error = this._error;
 		const end = this._end;
 		const promise = this._promise;
@@ -118,6 +124,7 @@ class Client extends Emitter {
 		} else {
 			this._setStatus(ClientStatus.IDLE);
 			this._retries = 0;
+			promise?.reject(error || end || new Error(ErrorMessages.CONNECTION_CLOSED));
 			this.emit(Events.CLOSE, end || error);
 		}
 	}
@@ -174,9 +181,11 @@ class Client extends Emitter {
 			extras: this._payload,
 			id: this.id
 		};
+		const socket = this.connection;
 		this._write(MessageTypes.CONNECTION, payload).catch(e => {
+			if(this.connection !== socket) { return; }
 			this._error = e;
-			this.connection.destroy();
+			socket.destroy();
 		});
 	}
 	_setStatus(status) {
@@ -206,7 +215,7 @@ class Client extends Emitter {
 				if(this.listenerCount(Events.REQUEST)) {
 					this.emit(Events.REQUEST, data.d, response => this._tryWrite(MessageTypes.RESPONSE, response, data.n));
 				} else {
-					this._tryWrite(MessageTypes.RESPONSE, void 0, data.n).catch(e => this.connection.emit(ConnectionEvents.ERROR, e));
+					this._tryWrite(MessageTypes.RESPONSE, void 0, data.n).catch(e => this.connection?.emit(ConnectionEvents.ERROR, e));
 				}
 				break;
 			}
@@ -220,7 +229,7 @@ class Client extends Emitter {
 				break;
 			}
 			case MessageTypes.PING: {
-				this._tryWrite(MessageTypes.PONG, data.d, data.n).catch(e => this.connection.emit(ConnectionEvents.ERROR, e));
+				this._tryWrite(MessageTypes.PONG, data.d, data.n).catch(e => this.connection?.emit(ConnectionEvents.ERROR, e));
 				break;
 			}
 			case MessageTypes.PONG: {
@@ -248,6 +257,7 @@ class Client extends Emitter {
 			const sent = await this._write(op, data, nonce);
 			return sent;
 		} catch(e) {
+			if(e?.code === "ERR_IPC_DRAIN_CLOSED") { throw e; }
 			if(this.options.reconnect && this.options.retries > r) {
 				const retries = r + 1;
 				await new Promise(resolve => { setTimeout(resolve, Math.min(Options.RETRY_INCREMENT * retries, this.options.maxRetryTime)); });

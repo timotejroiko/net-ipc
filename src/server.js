@@ -2,10 +2,10 @@
 
 const net = require("net");
 const tls = require("tls");
-const { unlinkSync, statSync } = require("fs");
 const Emitter = require("events");
 const Connection = require("./connection.js");
 const {
+	normalizePath,
 	Options,
 	Events,
 	ConnectionEvents,
@@ -33,7 +33,7 @@ module.exports = class Server extends Emitter {
 		if(this.options.max && !Number.isInteger(this.options.max)) { throw new Error(ErrorMessages.BAD_CONNECTIONS); }
 		if(this.options.port && !Number.isInteger(this.options.port)) { throw new Error(ErrorMessages.BAD_PORT); }
 		if(this.options.path && typeof this.options.path !== "string") { throw new Error(ErrorMessages.BAD_PATH); }
-		if(this.options.path && process.platform === "win32") { this.options.path = `\\\\.\\pipe\\${this.options.path.replace(/^\//, "").replace(/\//g, "-")}`; }
+		if(this.options.path) { this.options.path = normalizePath(this.options.path); }
 	}
 	start() {
 		return new Promise((ok, nope) => {
@@ -41,33 +41,37 @@ module.exports = class Server extends Emitter {
 				nope(new Error(ErrorMessages.SERVER_EXISTS));
 				return;
 			}
-			if(this.options.tls) {
-				this.server = tls.createServer(this.options.options);
-			} else {
-				this.server = net.createServer(this.options.options);
-			}
-			this.server.on(ServerEvents.ERROR, this._onerror.bind(this));
-			this.server.on(ServerEvents.CLOSE, this._onclose.bind(this));
-			this.server.on(this.options.tls ? ServerEvents.SECURECONNECTION : ServerEvents.CONNECTION, this._onconnection.bind(this));
-			this.server.on(ServerEvents.LISTENING, this._onlistening.bind(this));
-			this.server.once(ServerEvents.LISTENING, () => ok(this));
-			if(this.options.max) { this.server.maxConnections = this.options.max; }
+			const server = this.server = this.options.tls ? tls.createServer(this.options.options) : net.createServer(this.options.options);
+			const fail = error => {
+				this.server = null;
+				nope(error);
+			};
+			const cancelled = () => nope(new Error(ErrorMessages.SERVER_CLOSED));
+			server.once(ServerEvents.ERROR, fail);
+			server.on(ServerEvents.ERROR, this._onerror.bind(this));
+			server.once(ServerEvents.CLOSE, cancelled);
+			server.once(ServerEvents.CLOSE, () => {
+				if(this.server === server) { this._onclose(); }
+			});
+			server.on(this.options.tls ? ServerEvents.SECURECONNECTION : ServerEvents.CONNECTION, this._onconnection.bind(this));
+			server.once(ServerEvents.LISTENING, () => {
+				server.removeListener(ServerEvents.ERROR, fail);
+				server.removeListener(ServerEvents.CLOSE, cancelled);
+				this._onlistening();
+				ok(this);
+			});
+			if(this.options.max) { server.maxConnections = this.options.max; }
+			const listener = { ...this.options.listener };
 			if(this.options.path) {
-				try { unlinkSync(this.options.path); } catch(e) { /* no-op */ }
-				try {
-					statSync(this.options.path);
-					this.close();
-					nope(new Error(`${ErrorMessages.EADDRINUSE} - ${this.options.path}`));
-					return;
-				} catch(e) { /* no-op */ }
-				const listener = { ...this.options.listener, path: this.options.path };
 				delete listener.port;
-				this.server.listen(listener);
-			} else if(this.options.port) {
-				this.server.listen({
-					...this.options.listener,
-					port: this.options.port
-				});
+				listener.path = this.options.path;
+			} else {
+				listener.port = this.options.port;
+			}
+			try {
+				server.listen(listener);
+			} catch(error) {
+				fail(error);
 			}
 		});
 	}

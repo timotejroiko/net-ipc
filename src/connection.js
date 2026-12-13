@@ -62,6 +62,7 @@ class Connection {
 		this.connection.removeAllListeners();
 		this.connection.destroy();
 		this.connection = null;
+		this._rejectDrain();
 		const array = this.server.connections;
 		const index = array.indexOf(this);
 		if(index > -1) {
@@ -84,6 +85,7 @@ class Connection {
 					messagepack: data.d.messagepack && Boolean(this._msgpack)
 				};
 				this._write(MessageTypes.CONNECTION, reply, data.n).catch(e => {
+					if(!this.connection) { return; }
 					this.connection.emit(ConnectionEvents.ERROR, e);
 					this.connection.destroy(e);
 				});
@@ -107,7 +109,7 @@ class Connection {
 				if(this.server.listenerCount(Events.REQUEST)) {
 					this.server.emit(Events.REQUEST, data.d, response => this._tryWrite(MessageTypes.RESPONSE, response, data.n), this);
 				} else {
-					this._tryWrite(MessageTypes.RESPONSE, void 0, data.n).catch(e => this.connection.emit(ConnectionEvents.ERROR, e));
+					this._tryWrite(MessageTypes.RESPONSE, void 0, data.n).catch(e => this.connection?.emit(ConnectionEvents.ERROR, e));
 				}
 				break;
 			}
@@ -121,7 +123,7 @@ class Connection {
 				break;
 			}
 			case MessageTypes.PING: {
-				this._tryWrite(MessageTypes.PONG, data.d, data.n).catch(e => this.connection.emit(ConnectionEvents.ERROR, e));
+				this._tryWrite(MessageTypes.PONG, data.d, data.n).catch(e => this.connection?.emit(ConnectionEvents.ERROR, e));
 				break;
 			}
 			case MessageTypes.PONG: {
@@ -147,6 +149,7 @@ class Connection {
 			const sent = await this._write(op, data, nonce);
 			return sent;
 		} catch(e) {
+			if(e?.code === "ERR_IPC_DRAIN_CLOSED") { throw e; }
 			if(this._retries && this._retries > r) {
 				for(let i = r; i < this._retries; i++) {
 					await new Promise(resolve => { setTimeout(resolve, Options.RETRY_INCREMENT * (i + 1)); });

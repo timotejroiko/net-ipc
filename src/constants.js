@@ -1,6 +1,10 @@
 "use strict";
 
 module.exports = {
+	normalizePath(path) {
+		if(process.platform !== "win32" || /^\\\\[.?]\\pipe\\/i.test(path)) { return path; }
+		return `\\\\.\\pipe\\${path.replace(/^\//, "").replace(/\//g, "-")}`;
+	},
 	MessageTypes: {
 		CONNECTION: 0,
 		MESSAGE: 1,
@@ -21,7 +25,6 @@ module.exports = {
 		BAD_URL: "invalid host address",
 		BAD_OPTIONS: "invalid options object",
 		SERVER_EXISTS: "server already exists",
-		EADDRINUSE: "EADDRINUSE: address already in use",
 		ORPHAN_CONNECTION: "closing orphaned connection",
 		UNKNOWN_ERROR: "unknown error",
 		ZLIB_MISSING: "WARNING: compression requires the 'fast-zlib' package to be installed (npm install fast-zlib)",
