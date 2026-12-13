@@ -32,6 +32,7 @@ class Client extends Emitter {
 			retries: Number(options.retries) > 0 ? Number(options.retries) : Options.DEFAULT_RETRIES,
 			maxRetryTime: Number(options.maxRetryTime) >= Options.RETRY_INCREMENT ? Number(options.maxRetryTime) : Options.DEFAULT_MAXRETRYTIME
 		};
+		this._drainQueue = [];
 		this._error = null;
 		this._end = null;
 		this._promise = null;
@@ -79,7 +80,7 @@ class Client extends Emitter {
 	}
 	_onerror(e) {
 		this._error = e;
-		if(this._events[Events.ERROR]) {
+		if(this.listenerCount(Events.ERROR)) {
 			this.emit(Events.ERROR, e);
 		}
 	}
@@ -217,7 +218,7 @@ class Client extends Emitter {
 				break;
 			}
 			case MessageTypes.REQUEST: {
-				if(this._events[Events.REQUEST]) {
+				if(this.listenerCount(Events.REQUEST)) {
 					this.emit(Events.REQUEST, data.d, response => this._tryWrite(MessageTypes.RESPONSE, response, data.n));
 				} else {
 					this._tryWrite(MessageTypes.RESPONSE, void 0, data.n).catch(e => this.connection.emit(ConnectionEvents.ERROR, e));

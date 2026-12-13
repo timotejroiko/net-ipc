@@ -7,6 +7,7 @@ class Connection {
 	constructor(socket, server) {
 		this.server = server;
 		this.connection = socket;
+		this._drainQueue = [];
 		this.connection.on(ConnectionEvents.ERROR, this._onerror.bind(this));
 		this.connection.on(ConnectionEvents.CLOSE, this._onclose.bind(this));
 		this.connection.on(ConnectionEvents.DATA, this._init.bind(this));
@@ -65,10 +66,10 @@ class Connection {
 	}
 	_onerror(e) {
 		this._error = e;
-		if(this.server._events[Events.ERROR]) {
+		if(this.server.listenerCount(Events.ERROR)) {
 			this.server.emit(Events.ERROR, e, this);
 		}
-		if(!this.server.connections.find(c => c.id === this.id)) {
+		if(!this.server.connections.includes(this)) {
 			this.close(ErrorMessages.ORPHAN_CONNECTION);
 		}
 	}
@@ -77,7 +78,7 @@ class Connection {
 		this.connection.destroy();
 		this.connection = null;
 		const array = this.server.connections;
-		const index = array.findIndex(c => c.id === this.id);
+		const index = array.indexOf(this);
 		if(index > -1) {
 			this.server.emit(Events.DISCONNECT, this, this._end || this._error);
 			array[index] = array[array.length - 1];
@@ -118,7 +119,7 @@ class Connection {
 				break;
 			}
 			case MessageTypes.REQUEST: {
-				if(this.server._events[Events.REQUEST]) {
+				if(this.server.listenerCount(Events.REQUEST)) {
 					this.server.emit(Events.REQUEST, data.d, response => this._tryWrite(MessageTypes.RESPONSE, response, data.n), this);
 				} else {
 					this._tryWrite(MessageTypes.RESPONSE, void 0, data.n).catch(e => this.connection.emit(ConnectionEvents.ERROR, e));

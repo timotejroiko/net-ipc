@@ -81,7 +81,7 @@ module.exports = class Server extends Emitter {
 		return this;
 	}
 	async broadcast(data) {
-		for(const c of this.connections) {
+		for(const c of this.connections.slice()) {
 			await c.send(data).catch(e => this.emit(Events.ERROR, e));
 		}
 	}
@@ -108,7 +108,7 @@ module.exports = class Server extends Emitter {
 		this.emit(Events.READY, address);
 	}
 	_onerror(e) {
-		if(this._events[Events.ERROR]) {
+		if(this.listenerCount(Events.ERROR)) {
 			this.emit(Events.ERROR, e);
 		}
 	}
@@ -123,8 +123,11 @@ module.exports = class Server extends Emitter {
 		const timer = setTimeout(() => {
 			client.close();
 		}, Options.DEFAULT_CONNECTIONTIMEOUT);
-		client.connection.once(ConnectionEvents.READY, extras => {
-			clearTimeout(timer);
+		const clear = () => clearTimeout(timer);
+		socket.once(ConnectionEvents.CLOSE, clear);
+		socket.once(ConnectionEvents.READY, extras => {
+			socket.removeListener(ConnectionEvents.CLOSE, clear);
+			clear();
 			client.connectedAt = Date.now();
 			this.connections.push(client);
 			this.emit(Events.CONNECT, client, extras);

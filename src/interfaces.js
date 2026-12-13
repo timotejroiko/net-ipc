@@ -34,7 +34,9 @@ module.exports = {
 				}, timeout) : null
 			};
 			this._tryWrite(MessageTypes.REQUEST, data, nonce).catch(e => {
-				if(this._requests[nonce].timer) { clearTimeout(this._requests[nonce].timer); }
+				const request = this._requests[nonce];
+				if(!request) { return; }
+				clearTimeout(request.timer);
 				delete this._requests[nonce];
 				nope(e);
 			});
@@ -54,7 +56,9 @@ module.exports = {
 				}, timeout) : null
 			};
 			this._tryWrite(MessageTypes.PING, data, nonce).catch(e => {
-				if(this._requests[nonce].timer) { clearTimeout(this._requests[nonce].timer); }
+				const request = this._requests[nonce];
+				if(!request) { return; }
+				clearTimeout(request.timer);
 				delete this._requests[nonce];
 				nope(e);
 			});
@@ -79,9 +83,10 @@ module.exports = {
 	destroy(data) {
 		if(this._closed || !this.connection) { return false; }
 		this._closed = true;
-		for(let i = 0; i < this._drainQueue.length; i++) {
-			this._drainQueue.shift().reject(new Error(ErrorMessages.CONNECTION_DESTROYED));
+		for(const promise of this._drainQueue) {
+			promise.reject(new Error(ErrorMessages.CONNECTION_DESTROYED));
 		}
+		this._drainQueue.length = 0;
 		this.connection.destroy(data);
 		return true;
 	},
@@ -178,11 +183,11 @@ module.exports = {
 		return false;
 	},
 	_drain() {
-		for(let i = 0; i < this._drainQueue.length; i++) {
-			this._drainQueue.shift().resolve();
+		for(const promise of this._drainQueue) {
+			promise.resolve();
 		}
+		this._drainQueue.length = 0;
 	},
-	_drainQueue: [],
 	_requests: {},
 	_zlib,
 	_msgpack
