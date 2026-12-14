@@ -47,41 +47,38 @@ class Client extends Emitter {
 		if(this.options.path) { this.options.path = normalizePath(this.options.path); }
 	}
 	connect(data) {
-		return new Promise((ok, nope) => {
-			if(this.status !== ClientStatus.IDLE) {
-				nope(ErrorMessages.NOT_IDLE);
-				return;
-			}
-			if(this._closed) {
-				this._closed = false;
-			}
-			this._promise = {
-				resolve: ok,
-				reject: nope
-			};
+		if(this.status !== ClientStatus.IDLE) { return Promise.reject(ErrorMessages.NOT_IDLE); }
+		return new Promise((resolve, reject) => {
 			this._payload = data;
-			this._setStatus(ClientStatus.CONNECTING);
-			const options = Object.assign({}, this.options.options);
-			if(this.options.host) {
-				options.host = options.servername = this.options.host;
-				options.port = this.options.port;
-			} else {
-				options.path = this.options.path;
-			}
-			try {
-				this.connection = this.options.tls ? tls.connect(options) : net.connect(options);
-			} catch(error) {
-				this._promise = null;
-				this._retries = 0;
-				this._setStatus(ClientStatus.IDLE);
-				nope(error);
-				return;
-			}
-			this.connection.setKeepAlive(true);
-			this.connection.on(ConnectionEvents.ERROR, this._onerror.bind(this));
-			this.connection.on(ConnectionEvents.CLOSE, this._onclose.bind(this));
-			this.connection.once(ConnectionEvents.READY, this._ready.bind(this));
+			this._promise = { resolve, reject };
+			this._connect();
 		});
+	}
+	_connect() {
+		this._closed = false;
+		this._setStatus(ClientStatus.CONNECTING);
+		const options = Object.assign({}, this.options.options);
+		if(this.options.host) {
+			options.host = options.servername = this.options.host;
+			options.port = this.options.port;
+		} else {
+			options.path = this.options.path;
+		}
+		try {
+			this.connection = this.options.tls ? tls.connect(options) : net.connect(options);
+		} catch(error) {
+			const promise = this._promise;
+			this._promise = null;
+			this._retries = 0;
+			this._setStatus(ClientStatus.IDLE);
+			if(promise) { promise.reject(error); }
+			else { this.emit(Events.CLOSE, error); }
+			return;
+		}
+		this.connection.setKeepAlive(true);
+		this.connection.on(ConnectionEvents.ERROR, this._onerror.bind(this));
+		this.connection.on(ConnectionEvents.CLOSE, this._onclose.bind(this));
+		this.connection.once(ConnectionEvents.READY, this._ready.bind(this));
 	}
 	_onerror(e) {
 		this._error = e;
@@ -105,21 +102,19 @@ class Client extends Emitter {
 			this._setStatus(ClientStatus.RECONNECTING);
 			setTimeout(() => {
 				this._setStatus(ClientStatus.IDLE);
-				const exceeded = this._retries > this.options.retries;
-				if(exceeded) {
-					if(promise) {
-						this._retries = 0;
-						promise.reject(error || ErrorMessages.UNKNOWN_ERROR);
-					} else {
-						this.emit(Events.CLOSE, end || error);
-					}
-				} else if(promise) {
-					promise.resolve(this.connect(this._payload));
-				} else {
-					this.connect(this._payload).catch(e => {
-						this.emit(Events.CLOSE, e);
-					});
+				if(this.status !== ClientStatus.IDLE) {
+					promise?.reject(ErrorMessages.NOT_IDLE);
+					return;
 				}
+				if(this._retries > this.options.retries) {
+					this._retries = 0;
+					if(promise) { promise.reject(error || ErrorMessages.UNKNOWN_ERROR); }
+					else { this.emit(Events.CLOSE, end || error || ErrorMessages.UNKNOWN_ERROR); }
+					return;
+				}
+				// Only an explicit connect() has a caller waiting for a promise.
+				this._promise = promise;
+				this._connect();
 			}, Math.min(Options.RETRY_INCREMENT * ++this._retries, this.options.maxRetryTime));
 		} else {
 			this._setStatus(ClientStatus.IDLE);
@@ -170,7 +165,7 @@ class Client extends Emitter {
 				console.warn(ErrorMessages.MSGPACK_MISSING);
 			}
 			this._setStatus(ClientStatus.READY);
-			this._promise.resolve(this);
+			this._promise?.resolve(this);
 			this._promise = null;
 			this._retries = 0;
 			this.emit(Events.READY, extras);

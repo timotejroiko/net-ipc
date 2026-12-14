@@ -25,7 +25,6 @@ module.exports = {
 		BAD_URL: "invalid host address",
 		BAD_OPTIONS: "invalid options object",
 		SERVER_EXISTS: "server already exists",
-		ORPHAN_CONNECTION: "closing orphaned connection",
 		UNKNOWN_ERROR: "unknown error",
 		ZLIB_MISSING: "WARNING: compression requires the 'fast-zlib' package to be installed (npm install fast-zlib)",
 		MSGPACK_MISSING: "WARNING: messagepack requires the 'msgpackr' package to be installed (npm install msgpackr)",

@@ -55,7 +55,7 @@ class Connection {
 			this.server.emit(Events.ERROR, e, this);
 		}
 		if(!this.server.connections.includes(this)) {
-			this.close(ErrorMessages.ORPHAN_CONNECTION);
+			this.destroy();
 		}
 	}
 	_onclose() {

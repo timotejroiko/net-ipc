@@ -84,7 +84,7 @@ module.exports = class Server extends Emitter {
 	}
 	async broadcast(data) {
 		for(const c of this.connections.slice()) {
-			await c.send(data).catch(e => this.emit(Events.ERROR, e));
+			await c.send(data).catch(e => this._onerror(e));
 		}
 	}
 	survey(data, timeout = Options.DEFAULT_TIMEOUT) {
@@ -123,7 +123,7 @@ module.exports = class Server extends Emitter {
 		const client = new Connection(socket, this);
 		client.id = this.options.idGen ? this.options.idGen() : client._nonce();
 		const timer = setTimeout(() => {
-			client.close();
+			client.close().catch(() => socket.destroy());
 		}, Options.DEFAULT_CONNECTIONTIMEOUT);
 		const clear = () => clearTimeout(timer);
 		socket.once(ConnectionEvents.CLOSE, clear);

@@ -1,3 +1,4 @@
 .github
 .gitattributes
 .eslintrc.json
+test/
