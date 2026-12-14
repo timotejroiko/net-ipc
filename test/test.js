@@ -2,13 +2,18 @@
 
 const { fork } = require("child_process");
 
+const timeout = Number(process.env.NET_IPC_TEST_TIMEOUT ?? 60000);
+if(!Number.isInteger(timeout) || timeout < 1 || timeout > 0x7fffffff) {
+	throw new RangeError("NET_IPC_TEST_TIMEOUT must be between 1 and 2147483647 milliseconds");
+}
+
 const server = fork(`${__dirname}/server.js`);
 let client;
 let pending = 2;
 const timer = setTimeout(() => {
-	console.error("Stress test timed out");
+	console.error(`Stress test made no progress for ${timeout}ms`);
 	fail(1);
-}, 60000);
+}, timeout);
 
 function fail(code) {
 	if(process.exitCode) { return; }
@@ -19,6 +24,7 @@ function fail(code) {
 }
 
 function watch(child) {
+	child.on("message", () => timer.refresh());
 	child.once("error", error => {
 		console.error(error);
 		fail(1);

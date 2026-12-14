@@ -12,98 +12,47 @@ tcp.options.path = tls.options.path = undefined;
 
 Promise.all([socket.start(), tcp.start(), tls.start()]).then(() => {
 	process.send({ path, port: tcp.server.address().port, tlsPort: tls.server.address().port });
-}).catch(error => {
-	console.error(error);
-	process.exit(1);
-});
-
-socket.on("message", message1).on("request", request1);
-tcp.on("message", message2).on("request", request2);
-tls.on("message", message2).on("request", request2);
+}).catch(fail);
 
 const received = {};
+const batches = new WeakMap();
 
-socket.on("connect", (client, payload) => {
-	console.log(`\n[SOCKET SERVER] new connection received, assigned client id ${client.id} and payload ${payload}`);
-	const id = `socket${client.connection.msgpack ? " messagepack" : ""} ${client.connection.zlib ? " zlib" : ""}`;
-	if(!received[id]) { received[id] = 0; }
-	client.connection.on("data", d => { received[id] += d.length; });
-});
-tcp.on("connect", (client, payload) => {
-	console.log(`\n[TCP SERVER] new connection received, assigned client id ${client.id} and payload ${payload}`);
-	const id = `tcp${client.connection.msgpack ? " messagepack" : ""} ${client.connection.zlib ? " zlib" : ""}`;
-	if(!received[id]) { received[id] = 0; }
-	client.connection.on("data", d => { received[id] += d.length; });
-});
-tls.on("connect", (client, payload) => {
-	console.log(`\n[TCP SERVER] new connection received, assigned client id ${client.id} and payload ${payload}`);
-	const id = `tls${client.connection.msgpack ? " messagepack" : ""} ${client.connection.zlib ? " zlib" : ""}`;
-	if(!received[id]) { received[id] = 0; }
-	client.connection.on("data", d => { received[id] += d.length; });
-});
+function fail(error) {
+	console.error(error);
+	process.exit(1);
+}
 
-socket.on("disconnect", c => console.log("disconnected", c.id));
-tcp.on("disconnect", c => console.log("disconnected", c.id));
-tls.on("disconnect", c => console.log("disconnected", c.id));
-
-for(const server of [socket, tcp, tls]) {
-	server.on("error", error => {
-		console.error(error);
-		process.exit(1);
+for(const [name, server] of Object.entries({ socket, tcp, tls })) {
+	server.on("error", fail);
+	server.on("connect", (client, payload) => {
+		console.log(`[${name}] connected ${client.id}: ${payload}`);
+		const key = `${name} ${client.id} ${payload}`;
+		received[key] = 0;
+		client.connection.on("data", chunk => { received[key] += chunk.length; });
+	});
+	server.on("request", (message, reply) => reply(message).catch(fail));
+	server.on("message", (message, client) => {
+		if(message === "finish") {
+			console.log("[SERVER] total bytes received per connection", received);
+			process.exit();
+		}
+		if(message.test) {
+			batches.set(client, { start: Date.now(), data: [] });
+		} else if(message.data) {
+			batches.get(client).data.push(message.data);
+		} else if(message.done) {
+			const { start, data } = batches.get(client);
+			batches.delete(client);
+			console.log(`[${name}] received ${data.length} messages in ${Date.now() - start}ms`);
+			echo(client, data).catch(fail);
+		}
 	});
 }
 
-let timer;
-let data = [];
-
-async function message1(m, client) {
-	if(m === "finish") {
-		console.log("[SERVER] total bytes received per connection", received);
-		process.exit();
+async function echo(client, data) {
+	const start = Date.now();
+	for(const message of data) {
+		await client.send(message);
 	}
-	if(m.test) {
-		console.log(`[SOCKET SERVER] acknowledged test start ${m.test}`);
-		timer = Date.now();
-	} else if(m.data) {
-		data.push(m.data);
-	} else if(m.done) {
-		console.log(`[SOCKET SERVER] received ${data.length} messages in ${Date.now() - timer}ms`);
-		console.log("[SOCKET SERVER] preparing to send them back");
-		timer = Date.now();
-		for(const d of data) {
-			await client.send(d);
-		}
-		console.log(`[SOCKET SERVER] sent ${data.length} messages in ${Date.now() - timer}ms`);
-		data = [];
-	}
-}
-
-async function message2(m, client) {
-	if(m === "finish") {
-		console.log("[SERVER] total bytes received per connection", received);
-		process.exit();
-	}
-	if(m.test) {
-		console.log(`[TCP SERVER] acknowledged test start ${m.test}`);
-		timer = Date.now();
-	} else if(m.data) {
-		data.push(m.data);
-	} else if(m.done) {
-		console.log(`[TCP SERVER] received ${data.length} messages in ${Date.now() - timer}ms`);
-		console.log("[TCP SERVER] preparing to send them back");
-		timer = Date.now();
-		for(const d of data) {
-			await client.send(d);
-		}
-		console.log(`[TCP SERVER] sent ${data.length} messages in ${Date.now() - timer}ms`);
-		data = [];
-	}
-}
-
-async function request1(m, reply) {
-	await reply(m);
-}
-
-async function request2(m, reply) {
-	await reply(m);
+	console.log(`[SERVER] sent ${data.length} messages in ${Date.now() - start}ms`);
 }
